@@ -1,0 +1,335 @@
+// prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ====================== ENUMS ======================
+
+enum UserRole {
+  BETTOR
+  ADMIN
+}
+
+enum BetStatus {
+  PENDING
+  ACCEPTED
+  CANCELLED
+  POSTPONED
+}
+
+enum TransactionType {
+  TOKEN_PURCHASE
+  WITHDRAWAL
+  BET_WIN
+  COMMISSION
+  REFUND
+}
+
+enum TransactionStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+  CANCELLED
+}
+
+enum MobileMoneyProvider {
+  WAVE
+  ORANGE_MONEY
+}
+
+enum NotificationType {
+  BET_ACCEPTED
+  NEW_TAGGED_BET
+  WIN_CREDITED
+  FIGHT_FINISHED
+  PAYMENT_CONFIRMED
+  WITHDRAWAL_CONFIRMED
+}
+
+enum FightStatus {
+  SCHEDULED
+  ONGOING
+  FINISHED
+  CANCELLED
+}
+
+enum Winner {
+  A
+  B
+  DRAW
+}
+
+enum FighterChoice {
+  A
+  B
+}
+
+enum CommissionType {
+  BET
+  WITHDRAWAL
+}
+
+enum SessionStatus {
+  ACTIVE
+  REVOKED
+  EXPIRED
+}
+
+enum DeviceType {
+  MOBILE
+  DESKTOP
+  TABLET
+  UNKNOWN
+}
+
+// ====================== MODELS ======================
+
+model User {
+  id               String    @id @default(cuid())
+  name             String
+  phone            String    @unique
+  email            String    @unique
+  password         String
+  role             UserRole  @default(BETTOR)
+  isEmailVerified  Boolean   @default(false)
+  isActive         Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+  lastLogin        DateTime?
+  updatedAt        DateTime  @updatedAt
+
+  wallet           Wallet?
+  createdBets      Bet[]     @relation("BetCreator")
+  acceptedBets     Bet[]     @relation("BetAcceptor")
+  transactions     Transaction[]
+  winnings         Winning[]
+  notifications    Notification[]
+  auditLogs        AuditLog[]
+  otpCodes         OtpCode[]
+  sessions         Session[]
+
+  validatedResults FightResult[] @relation("ResultAdmin")
+  taggedBets       Bet[]         @relation("BetTaggedUser")
+
+  @@map("users")
+}
+
+model Session {
+  id               String       @id @default(cuid())
+  userId           String
+  refreshToken     String       @unique
+  deviceType       DeviceType   @default(UNKNOWN)
+  ipAddress        String?
+  userAgent        String?
+  expiresAt        DateTime
+  status           SessionStatus @default(ACTIVE)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([refreshToken])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Wallet {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  balance          BigInt   @default(0)
+  lockedBalance    BigInt   @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("portefeuilles")
+}
+
+model Fighter {
+  id               String   @id @default(cuid())
+  name             String
+  nickname         String?
+  stable           String?
+  birthDate        DateTime?
+  nationality      String   @default("Senegal")
+  weight           Float?
+  height           Float?
+  wins             Int      @default(0)
+  losses           Int      @default(0)
+  draws            Int      @default(0)
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+
+  fightsAsA        Fight[]  @relation("FighterA")
+  fightsAsB        Fight[]  @relation("FighterB")
+
+  @@map("combattants")
+}
+
+model Fight {
+  id               String       @id @default(cuid())
+  title            String
+  description      String?
+  location         String
+  scheduledAt      DateTime
+  status           FightStatus  @default(SCHEDULED)
+  popularity       Int          @default(0)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  fighterAId       String
+  fighterBId       String
+
+  fighterA         Fighter      @relation("FighterA", fields: [fighterAId], references: [id])
+  fighterB         Fighter      @relation("FighterB", fields: [fighterBId], references: [id])
+  bets             Bet[]
+  result           FightResult?
+
+  @@map("combats")
+}
+
+model FightResult {
+  id               String    @id @default(cuid())
+  fightId          String    @unique
+  winner           Winner?
+  victoryMethod    String?
+  notes            String?
+  validatedAt      DateTime  @default(now())
+  adminId          String
+
+  fight            Fight     @relation(fields: [fightId], references: [id], onDelete: Cascade)
+  admin            User      @relation("ResultAdmin", fields: [adminId], references: [id])
+
+  @@map("resultats_combats")
+}
+
+model Bet {
+  id               String       @id @default(cuid())
+  amount           BigInt
+  chosenFighter    FighterChoice
+  status           BetStatus    @default(PENDING)
+  createdAt        DateTime     @default(now())
+  acceptedAt       DateTime?
+  cancelledAt      DateTime?
+
+  creatorId        String
+  acceptorId       String?
+  fightId          String
+  taggedUserId     String?
+
+  creator          User         @relation("BetCreator", fields: [creatorId], references: [id])
+  acceptor         User?        @relation("BetAcceptor", fields: [acceptorId], references: [id])
+  fight            Fight        @relation(fields: [fightId], references: [id])
+  taggedUser       User?        @relation("BetTaggedUser", fields: [taggedUserId], references: [id])
+  winnings         Winning[]
+  commissions      Commission[]
+
+  @@map("paris")
+}
+
+model Winning {
+  id               String       @id @default(cuid())
+  amount           BigInt
+  distributedAt    DateTime     @default(now())
+
+  userId           String
+  betId            String
+  transactionId    String
+
+  user             User         @relation(fields: [userId], references: [id])
+  bet              Bet          @relation(fields: [betId], references: [id])
+  transaction      Transaction  @relation(fields: [transactionId], references: [id])
+
+  @@map("gains")
+}
+
+model Commission {
+  id               String         @id @default(cuid())
+  amount           BigInt
+  type             CommissionType
+  deductedAt       DateTime       @default(now())
+
+  betId            String?
+  transactionId    String
+
+  bet              Bet?           @relation(fields: [betId], references: [id])
+  transaction      Transaction    @relation(fields: [transactionId], references: [id])
+
+  @@map("commissions")
+}
+
+model Transaction {
+  id               String            @id @default(cuid())
+  type             TransactionType
+  amount           BigInt
+  status           TransactionStatus @default(PENDING)
+  provider         MobileMoneyProvider?
+  externalRef      String?
+  fees             BigInt            @default(0)
+  notes            String?
+  createdAt        DateTime          @default(now())
+  processedAt      DateTime?
+
+  userId           String
+
+  user             User              @relation(fields: [userId], references: [id])
+  winnings         Winning[]
+  commissions      Commission[]
+
+  @@map("transactions")
+}
+
+model Notification {
+  id               String          @id @default(cuid())
+  type             NotificationType
+  title            String
+  message          String
+  isRead           Boolean         @default(false)
+  createdAt        DateTime        @default(now())
+  readAt           DateTime?
+
+  userId           String
+
+  user             User            @relation(fields: [userId], references: [id])
+
+  @@map("notifications")
+}
+
+model AuditLog {
+  id               String    @id @default(cuid())
+  action           String
+  table            String
+  recordId         String?
+  oldData          Json?
+  newData          Json?
+  ipAddress        String?
+  userAgent        String?
+  createdAt        DateTime  @default(now())
+
+  userId           String?
+
+  user             User?     @relation(fields: [userId], references: [id])
+
+  @@map("audit_logs")
+}
+
+model OtpCode {
+  id          String    @id @default(cuid())
+  code        String
+  purpose     String    // "LOGIN", "RESET_PASSWORD", "PHONE_VERIFICATION"
+  expiresAt   DateTime
+  consumed    Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@map("otp_codes")
+}
